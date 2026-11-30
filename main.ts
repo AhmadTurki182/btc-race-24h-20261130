@@ -31,6 +31,22 @@
 // minutes after the deadline (2026-11-30T22:03:00Z). The bot reads
 // hello.first_close_ms and picks race mode when it is past the gap between
 // the two windows. No wall clock, no network, no files outside the repo.
+//
+// Why this is not the 4h bot with bigger numbers
+// ----------------------------------------------
+// The 4h race ran 240 bars; this one runs 1,440. Rescaling is not a
+// find-and-replace: the grid and the core come from a fresh 27-point
+// sweep on THIS window (GRID 12-20 x CORE 150-400, SLICE $100), and
+// the race-mode schedule is rebuilt from the window length instead of
+// stretched. Distribute starts at scored bar 1,380 (60 bars from the
+// end, the same 1-hour tail the 4h bot used) and the sweep lands at
+// bar 1,435, five bars before the flatten. The guard at bar 1,438
+// refuses new orders in the final two bars: a 1-bar round trip there
+// pays ~40 bps of fees for a coin flip, and an order placed after the
+// last scored bar is rejected outright. Dev grade on the frozen
+// window: +$1.50 net, 94 trades, max drawdown 1.94%. Race mode on the
+// same bars (forced): +$8.56 net, 96 trades, 0 rejected. The margin
+// is a single-window artefact, not an edge — the race is a ticket.
 
 import { runBars, type BarsState, type OrderInput } from './vendor/makefun-bars.ts';
 
@@ -51,6 +67,7 @@ const GRID_BPS = 15n; // grid spacing, in basis points. v1 (15 bps, $100
 const DD_STOP_BPS = 1200n; // 12% peak-to-trough: sell everything.
 const DIST_START = 1380; // race mode: start distributing (scored bars).
 const SWEEP_BAR = 1435; // race mode: sweep whatever is left (scored bars).
+const FINAL_GUARD_BAR = 1438; // no new orders at or after this scored bar.
 const MAX_SLIPPAGE_BPS = 500; // 5%: never binding on this market, guards a gap.
 // First-close ms separating the dev window from the race window.
 const RACE_THRESHOLD_MS = 1795990000000;
@@ -92,7 +109,7 @@ await runBars({
     // only pays a full round trip for one bar of exposure — and an order on
     // the last batch is rejected outright (after_end). The race-mode sweep
     // at bar 1435 already exits the position before this.
-    if (scored >= 1438) return [];
+    if (scored >= FINAL_GUARD_BAR) return [];
     const pos = state.positions.get(SYMBOL);
     const qty = pos === undefined ? 0n : pos.qty;
     const posVal = positionValue(state);
